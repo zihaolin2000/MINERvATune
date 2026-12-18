@@ -1,0 +1,29 @@
+# Local editor and Python caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.matplotlib_prl/
+.agents/
+.aws/
+.codex/
+
+# Local analysis workspace
+/workdir/
+
+# Generated rates, cross sections, event dumps, and plots
+rates_*/
+xsec_*/
+nuisance_geniev2_partial_tune_*/
+*.root
+*.pdf
+*.csv
+*.jsonl
+/qe_debug/*.json
+/qe_debug/*.png
+/qe_debug/*.svg
+/master_tuple_truth_entry0_fields.txt
+
+# Local exploratory notebook and collaborator-provided source copies
+/test.ipynb
+/SystematicsUniverse_Quinn.py
+/getweight_v441_Quinn.py
