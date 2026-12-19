@@ -218,6 +218,269 @@ uses the eligible count from that subset and is a diagnostic estimate.
 The legacy inclusive mode uses the full Truth tree count, including for
 capped scans.
 
+### Physical normalization in the 2026 MINERvA framework
+
+`MINERvA-101-Cross-Section/ExtractCrossSection.cpp` (function `normalize`)
+converts a corrected rate into a cross section by dividing by the
+integrated flux, POT, target nucleon count, and bin width. For our three
+dimensions this becomes
+
+$$
+\frac{d^3\sigma}{dx\,dy\,dz}\bigg|_b =
+\frac{10^4 S_b}{\Phi_{\rm m^{-2}/POT}\,POT\,N_{\rm nucleons}\,V_b}.
+$$
+
+The factor $10^4$ converts square metres to square centimetres. MAT's
+`MacroUtil::CountPOT` sums `Meta/POT_Used` across files, and
+`runEventLoop.cpp` obtains the target count using
+`TargetUtils::GetTrackerNNucleons`. Its specified volume is 5980–8422 mm
+in $z$ with an 850 mm apothem. `util/GetFluxIntegral.cpp` uses the MAT
+playlist flux constrained by neutrino–electron scattering, with default
+integration limits of 0–100 GeV. The target volume and elemental
+composition must correspond to the events included in the numerator.
+
+`GENIEXSecExtract/src/XSecLooper.cxx` provides an independent way to
+infer the effective flux exposure from carbon charged-current truth
+events. Our implementation in `genie_spline_normalization.py` extends
+this method to hydrogen and uses both exposures to construct the desired
+CH prediction without a truth fiducial cut.
+
+#### The GENIE inclusive CC reference cross section
+
+The reference cross section $\sigma_t^{CC}(E_\nu)$ is the GENIE v2.12.6
+model prediction for inclusive charged-current scattering of a
+$\nu_\mu$ on a nucleus of isotope $t$. It is tabulated as a function of
+true neutrino energy in
+`$MPARAMFILESROOT/data/GENIE/spline_files/gxspl-nuclear-MINERVA_Full_v2126.root`.
+
+| Target | ROOT graph | Mass number $A_t$ | CH nucleon fraction $f_t$ |
+| --- | --- | ---: | ---: |
+| Carbon-12 | `nu_mu_C12/tot_cc` | 12 | 0.9231 |
+| Hydrogen-1 | `nu_mu_H1/tot_cc` | 1 | 0.0769 |
+
+GENIE stores the graph ordinate in units of $10^{-38}$ cm² per nucleus.
+We multiply by $10^{-38}$ to obtain cm² and use ROOT's `TSpline3`
+interpolation, as in GENIEXSecExtract. The hydrogen spline is also used
+by the GENIEXSecExtract free-proton example. The reference selection
+requires incoming PDG 14, `mc_current == 1`, target carbon-12 or
+hydrogen-1, and excludes `mc_intType == 8`, because the inclusive spline
+used for normalization excludes the added 2p2h contribution. Reference
+events are counted before the CCQE-like signal cuts, so all eligible CC
+interaction channels except type 8 contribute to the exposure estimate.
+
+#### Recovering exposure from the MAD tuple
+
+For an energy bin $j$ between $E_j$ and $E_{j+1}$, of width
+$\Delta E_j=0.1$ GeV, the average reference cross section is
+
+$$
+\bar\sigma^{CC}_{t,j}=
+\frac{1}{\Delta E_j}\int_{E_j}^{E_{j+1}}
+\sigma_t^{CC}(E_\nu)\,dE_\nu.
+$$
+
+We integrate the cubic spline over each bin using two-point Gaussian
+quadrature separately on each spline segment. Let $N_t$ be the number
+of target nuclei, $P$ the simulated POT, and $\Phi_j$ the integrated
+neutrino flux in bin $j$ in cm⁻² per POT. The expected number of reference
+interactions in the bin is approximately
+
+$$
+R_{t,j}=N_t P\Phi_j\,\bar\sigma^{CC}_{t,j}.
+$$
+
+This approximation uses the uniform energy average of the cross section
+within the narrow bin. It is exact for a constant flux density within the
+bin. Since the MAD tuple
+provides $R_{t,j}$ and GENIE provides $\bar\sigma^{CC}_{t,j}$, the product
+$N_t P\Phi_j$ can be inferred directly. Summing the exposure across the
+energy spectrum gives
+
+$$
+\boxed{\mathcal{E}_t=\sum_j\frac{R_{t,j}}{\bar\sigma^{CC}_{t,j}}
+\simeq N_t P\sum_j\Phi_j.}
+$$
+
+The units are nuclei/cm². The exposure includes the unknown target
+count, simulated POT, and integrated flux in a single quantity. Since
+$R_{t,j}$ is already an integrated count per energy bin, each term in
+the sum already includes the energy-bin width. For example, 1000
+reference events in a bin with an average cross section of $5\times
+10^{-37}$ cm²/nucleus give an exposure of $2\times10^{39}$ nuclei/cm²
+in that bin. The nucleon exposure for isotope $t$ is $A_t\mathcal E_t$.
+
+#### From the exposure to the CCQE-like cross section
+
+For a rate $S_{b,t}$ on target $t$ with mass number $A_t$ and CH nucleon
+fraction $f_t$, the converter first calculates the differential cross
+section per nucleon for each target isotope and then combines them.
+
+$$
+\frac{d^3\sigma_t}{dx\,dy\,dz}\bigg|_b
+=\frac{S_{b,t}}{A_t\mathcal E_t V_b}.
+$$
+
+$$
+\frac{d^3\sigma_{CH}}{dx\,dy\,dz}\bigg|_b =
+\frac{1}{V_b}\sum_{t\in\{C,H\}}f_t\frac{S_{b,t}}{A_t\mathcal E_t}.
+$$
+
+The CH nucleon fractions are specified by our GENIE target composition.
+The expected interaction-count ratio depends on the isotope-dependent
+cross sections as well as the target abundance. The estimator assumes
+the sampled flux spectra for the two isotopes represent the intended
+beam. The independent carbon and hydrogen exposures give a check of this
+assumption. The reference cross section is a GENIE model prediction,
+so the method calibrates the MC exposure using the same generator that
+produced the MAD event sample. The signal rates include all selected
+interaction channels, including 2p2h.
+
+#### Generated and corrected flux exposures
+
+Raw GENIE v2 rates sample the generated flux. The full v4.4.1 weight
+includes the MAT central-value flux correction. The reference spectra
+recorded during extraction are
+
+$$
+R^{\rm gen}_{t,j}=\sum_{i\in(t,j)}1,\qquad
+R^{\rm corr}_{t,j}=\sum_{i\in(t,j)}w_i^{\rm flux}.
+$$
+
+Their exposure estimates are
+
+$$
+\mathcal E_t^{\rm gen}=\sum_j\frac{R^{\rm gen}_{t,j}}{\bar\sigma^{CC}_{t,j}},
+\qquad
+\mathcal E_t^{\rm corr}=\sum_j\frac{R^{\rm corr}_{t,j}}{\bar\sigma^{CC}_{t,j}}.
+$$
+
+Let $N_{b,t}$ denote the unweighted signal event count and $S_{b,t}$
+the sum of the full CV weights in signal bin $b$ on isotope $t$.
+Only the flux factor enters the corrected reference sample. The RPA,
+2p2h, GENIE pion, axial form factor and FSI corrections enter the signal
+numerator. Consequently the nominal and full-tune CH predictions are
+
+$$
+\left(\frac{d^3\sigma_{CH}}{dx\,dy\,dz}\right)_b^{\rm GENIEv2}
+=\frac{1}{V_b}\sum_t\frac{f_t N_{b,t}}{A_t\mathcal E_t^{\rm gen}},
+$$
+
+$$
+\left(\frac{d^3\sigma_{CH}}{dx\,dy\,dz}\right)_b^{\rm v4.4.1}
+=\frac{1}{V_b}\sum_t\frac{f_t S_{b,t}}{A_t\mathcal E_t^{\rm corr}}.
+$$
+
+A reduction in the flux lowers both the weighted signal rate and the
+integrated exposure. A common constrained-flux comparison could instead
+apply the flux correction to both the nominal and tuned event rates.
+This would be a comparison of interaction models averaged over the same
+neutrino spectrum.
+
+#### Spline coverage and numerical validation
+
+All observed reference energy bins are included, consistent with the
+signal's lack of an explicit neutrino-energy cut. The GENIE splines end at
+100 GeV. For higher-energy reference events, the converter extrapolates
+linearly using the slope between the final two spline knots and reports the event count and fractional
+exposure in the affected bins. At low energies, the cubic spline can
+undershoot zero near the interaction threshold. If a populated reference
+bin has a nonpositive average cross section, the converter pools its
+counts with the next occupied energy bin until the combined interval has
+a positive average. The same summed counts and energy-averaged reference
+cross section then enter the exposure calculation. The conversion report
+records these merged intervals, their reference counts, and exposure
+contributions. Signal event selection and the published signal bins are
+independent of this reference-bin merging. Bins below spline coverage and
+remaining bins without a positive reference average raise an error.
+
+The ten-file minervame1A validation processed 5,441,363 Truth entries
+and produced the following exposure estimates (nuclei/cm²).
+
+| Target | Reference events | Generated exposure | Corrected exposure | Corrected/generated |
+| --- | ---: | ---: | ---: | ---: |
+| Carbon-12 | 2,185,828 | $4.374831\times10^{42}$ | $3.665914\times10^{42}$ | 0.837955 |
+| Hydrogen-1 | 119,100 | $4.343726\times10^{42}$ | $3.640029\times10^{42}$ | 0.837997 |
+
+The generated exposures differ by 0.7%, consistent with the approximately
+equal numbers of carbon and hydrogen nuclei expected for CH. Both flux
+ratios are close to the independent MAT minervame1A integral ratio
+0.83862 over 0–100 GeV in `workdir/qe_debug/me1a_flux_integrals.json`.
+One carbon reference event is in the 101.3–101.4 GeV bin. Its extrapolated
+contribution is $3.32\times10^{-8}$ of the corrected carbon exposure.
+
+For the ten-file validation, all selected signal events were on carbon.
+The CH normalization factors for those events are
+$1.75835\times10^{-44}$ cm²/nucleon per nominal event and
+$2.09839\times10^{-44}$ cm²/nucleon per unit of full CV weight, before
+division by the 3D bin volume. For example, the `q0qeemusumtp` grid
+contains 302,913 nominal events and a tuned weight sum of 254,336.15.
+Multiplying by the respective normalization factors gives the integrated
+cross sections $5.32628\times10^{-39}$ and $5.33695\times10^{-39}$
+cm²/nucleon. The tuned normalization factor is 15.9% higher than the
+previous assumed normalization for the same sample.
+
+| PRL Errata grid | Data | GENIE v2, spline normalization | v4.4.1, assumed normalization | v4.4.1, spline normalization |
+| --- | ---: | ---: | ---: | ---: |
+| `q0qeemusumtp` | 5.646 | 5.326 | 4.604 | 5.337 |
+| `ptpzsumtp` | 5.805 | 5.451 | 4.708 | 5.457 |
+
+The table gives cross sections integrated over the respective published
+bins in units of $10^{-39}$ cm²/nucleon. The rate CSVs match the previous
+ten-file extraction, and the channel sums close in every cross-section
+bin. The rate and cross-section `run_report.json` files retain the
+reference histograms, per-isotope exposures, CH fractions, and high-energy
+tail diagnostics for verification with a longer playlist.
+
+The subsequent 100-file run processed 54,691,723 Truth entries. The
+hydrogen reference bin at 0.3–0.4 GeV contained one event and had a
+negative cubic-spline average. Pooling it with 0.4–0.5 GeV gave 11 reference
+events and an average cross section of $1.1240\times10^{-40}$ cm² per
+hydrogen nucleus. The combined interval contributes 0.226% of the
+generated hydrogen exposure. The full sample has zero selected hydrogen
+signal events. The carbon and hydrogen exposure estimates were
+$4.35691\times10^{43}$ and $4.32942\times10^{43}$ nuclei/cm², with
+corrected/generated ratios of 0.837983 and 0.838063 respectively. The
+signal rate CSVs agree with the previous 100-file rate extraction. The
+integrated spline-normalized nominal and tuned cross sections in units
+of $10^{-39}$ cm²/nucleon are 5.309 and 5.324 for `q0qeemusumtp`, and
+5.435 and 5.447 for `ptpzsumtp`.
+
+#### Run the spline normalization
+
+The spline method needs isotope-specific rates and reference spectra
+that older exports do not contain.
+
+Use the new full-sample workflow from the repository root after loading
+GENIEstudy and the 2026 MAT setup:
+
+```bash
+bash runone.sh --compare-long-spline
+```
+
+This reads `workdir/longMC.txt` and writes the two CSV grids and both
+comparison PDFs with a separate `_spline_Nfiles` tag, where `N` is the
+number of input files. To extract a bounded
+diagnostic, add `--spline-reference` to the rate extractor and use a new
+output directory with `--max-entries`. Then convert that directory with
+`--normalization genie-spline`. For example:
+
+```bash
+release=/exp/minerva/app/users/zihaolin/REWEIGHTworkdir/Valencia/PRL_PRD_data_release_Ziggy/PRL_Errata_release
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extract_event_rates.py \
+  --playlist-file workdir/shortMC.txt --config ../minerva_3dxsec/grid_workflow/config.json \
+  --playlist minervame1A --release-dir "$release" --tune 4.4.1 \
+  --signal-definition dan-either-muon --truth-sample numu-ch --max-entries 1000 \
+  --spline-reference --mec-weight-components --output workdir/rates_spline_diagnostic
+python -B extract_prl_cross_sections.py --rates-dir workdir/rates_spline_diagnostic \
+  --normalization genie-spline --output workdir/xsec_spline_diagnostic
+```
+
+The report records the generated and corrected exposures and the two
+isotope contributions to the normalization. Unit weights and standalone
+FSI or low-recoil 2p2h weights use the generated-flux exposure. Full tune
+weights use the corrected-flux exposure. The original `--compare-long`
+and `--normalization assumed` workflows remain available for comparison.
+
 ## Extract event rates on the PRL Errata grids
 
 The default tune is `4.4.2`. Its elastic FSI correction applies to QE,
@@ -320,7 +583,7 @@ python -B ../minerva_3dxsec/comparison/plot_prl.py \
   --mc-dir workdir/xsec_prl_errata --output workdir/prl_tune_overlay.pdf
 ```
 
-For CH, the converter uses the assumed inclusive cross section of
+For CH, the legacy `--normalization assumed` converter uses the assumed inclusive cross section of
 `5.731325e-38 cm²/nucleon`, the normalization population in the rate report,
 and each published bin volume. `--total-xsec` overrides the assumed cross section. The plotter reads
 the tuned prediction from `total`. The CSV also contains `unweighted_total`

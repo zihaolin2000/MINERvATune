@@ -98,6 +98,10 @@ class MinervaTune:
         self._source.set_entry(entry)
         return self._source.universe()
 
+    def flux_weight(self, entry: int) -> float:
+        self.universe_at(entry)
+        return self._source.flux()
+
     def weights(self, entry: int) -> CentralValueWeights:
         universe = self.universe_at(entry)
         source = self._source

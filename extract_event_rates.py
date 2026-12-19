@@ -11,6 +11,7 @@ import sys
 import numpy as np
 
 from genie_mec_pair import pre_fsi_mec_pair
+from genie_spline_normalization import REFERENCE_WIDTH_GEV, TARGETS, record_reference
 from mnv_tune_v441 import DEFAULT_TUNE, TUNE_VERSIONS, MinervaTune, elastic_fsi_types
 
 AXES = {"q0qeemusumtp": ("emu", "q0qe", "sumtp"), "ptpzsumtp": ("pz", "pt", "sumtp")}
@@ -209,6 +210,9 @@ def extract(args, *, open_sample=None, weight_metadata=None):
     restrict_sample = args.truth_sample != "inclusive"
     require_tracker = args.truth_sample == "numu-ch-tracker"
     carbon_only = args.truth_sample == "numu-c12"
+    spline_reference = getattr(args, "spline_reference", False)
+    if spline_reference and open_sample is not None:
+        raise ValueError("Spline reference extraction requires the MAT tune reader")
     if restrict_sample and selection["pdgnu"] != 14:
         raise ValueError(f"{args.truth_sample} requires selection.pdgnu = 14")
     masses = config["constants"]
@@ -252,12 +256,22 @@ def extract(args, *, open_sample=None, weight_metadata=None):
     rate_channels = (*CHANNELS, *MEC_SUBCHANNELS)
     component_columns = MEC_COMPONENT_COLUMNS if args.mec_weight_components else ()
     weighted_channels = (*rate_channels, *component_columns)
+    columns = ["raw_count", "sum_cv_weight", "sum_cv_weight_squared", *weighted_channels,
+               *(f"raw_{channel}" for channel in rate_channels)]
+    reference_counts = {target: {} for target in TARGETS} if spline_reference else {}
+    isotope_bins = {}
     charge_additions = dict.fromkeys(rate_channels, 0)
     for name, axes in AXES.items():
         shape = tuple(len(edges[name][axis]) - 1 for axis in axes)
         bins[name] = (np.zeros(shape, dtype=np.int64), np.zeros(shape), np.zeros(shape))
         channel_bins[name] = {channel: np.zeros(shape) for channel in weighted_channels}
         raw_channels[name] = {channel: np.zeros(shape, dtype=np.int64) for channel in rate_channels}
+        if spline_reference:
+            isotope_bins[name] = {
+                target: {field: np.zeros(shape, dtype=np.int64 if field.startswith("raw_") else float)
+                         for field in columns}
+                for target in TARGETS
+            }
 
     selected_sumw = 0.0
     samples = []
@@ -287,6 +301,10 @@ def extract(args, *, open_sample=None, weight_metadata=None):
                     cutflow[sample_cut] += 1
                     continue
                 eligible[target] += 1
+                if (spline_reference and universe.GetInt("mc_current") == 1
+                        and universe.GetInt("mc_intType") != 8):
+                    record_reference(reference_counts[target], universe.GetEnuTrue() / 1000,
+                                     tune.flux_weight(entry))
             if paper_signal:
                 failure = str(paper_cuts.first_truth_failure(universe))
                 if failure:
@@ -347,6 +365,16 @@ def extract(args, *, open_sample=None, weight_metadata=None):
                     channel_bins[name][component][index] += value
                 sumw2[index] += weight**2
                 in_range[name] += 1
+                if spline_reference:
+                    isotope = isotope_bins[name][target]
+                    isotope["raw_count"][index] += 1
+                    isotope["sum_cv_weight"][index] += weight
+                    isotope["sum_cv_weight_squared"][index] += weight**2
+                    for event_channel in event_channels:
+                        isotope[event_channel][index] += weight
+                        isotope[f"raw_{event_channel}"][index] += 1
+                    for component, value in component_weights.items():
+                        isotope[component][index] += value
 
     entries = sum(sample["entries"] for sample in samples)
     tree_entries = sum(sample["tree_entries"] for sample in samples)
@@ -356,30 +384,33 @@ def extract(args, *, open_sample=None, weight_metadata=None):
     output.mkdir()
     for name, axes in AXES.items():
         raw, sumw, sumw2 = bins[name]
-        columns = ["raw_count", "sum_cv_weight", "sum_cv_weight_squared", *weighted_channels,
-                   *(f"raw_{channel}" for channel in rate_channels)]
+        isotope_columns = [f"{target}__{field}" for target in reference_counts for field in columns]
         with (output / f"{name}.csv").open("x", newline="") as stream:
             writer = csv.writer(stream)
             if release:
                 boundaries, rows, _ = release[name]
-                writer.writerow([*boundaries, *columns])
+                writer.writerow([*boundaries, *columns, *isotope_columns])
                 indices = [{lo: i for i, lo in enumerate(edges[name][axis][:-1])} for axis in reversed(axes)]
                 for bounds in rows:
                     index = tuple(lookup[lo] for lookup, lo in zip(indices, bounds[::2]))[::-1]
                     writer.writerow([*bounds, raw[index], sumw[index], sumw2[index],
                                      *(channel_bins[name][ch][index] for ch in weighted_channels),
-                                     *(raw_channels[name][ch][index] for ch in rate_channels)])
+                                     *(raw_channels[name][ch][index] for ch in rate_channels),
+                                     *(isotope_bins[name][target][field][index]
+                                       for target in reference_counts for field in columns)])
                 continue
             writer.writerow([
                 *(f"{axis}_{side}" for axis in reversed(axes) for side in ("low", "high")),
-                *columns,
+                *columns, *isotope_columns,
             ])
             for index in np.ndindex(raw.shape):
                 bounds = [edge for axis, i in zip(reversed(axes), reversed(index))
                           for edge in edges[name][axis][i:i+2]]
                 writer.writerow([*bounds, raw[index], sumw[index], sumw2[index],
                                  *(channel_bins[name][ch][index] for ch in weighted_channels),
-                                 *(raw_channels[name][ch][index] for ch in rate_channels)])
+                                 *(raw_channels[name][ch][index] for ch in rate_channels),
+                                 *(isotope_bins[name][target][field][index]
+                                   for target in reference_counts for field in columns)])
 
     fsi_types = elastic_fsi_types(args.tune, args.fsi_qe_only)
     report = {
@@ -431,6 +462,14 @@ def extract(args, *, open_sample=None, weight_metadata=None):
     }
     if weight_metadata is not None:
         report.update(weight_metadata)
+    if spline_reference:
+        report["spline_reference"] = {
+            "energy_bin_width_GeV": REFERENCE_WIDTH_GEV,
+            "excluded_interaction_types": [8],
+            "targets": reference_counts,
+            "bin_contents": ["raw_CC_count", "sum_flux_weight"],
+            "cv_rate_flux": "generated" if args.unweighted else "corrected",
+        }
     if args.mec_weight_components:
         report["mec_weight_components"] = MEC_COMPONENT_WEIGHTS
     if selection.get("allow_either_muon_charge"):
@@ -464,6 +503,8 @@ def make_parser():
                         help="Save standalone elastic FSI and low-recoil 2p2h weights for every MEC pair")
     parser.add_argument("--unweighted", action="store_true",
                         help="Use unit GENIE v2 event weights")
+    parser.add_argument("--spline-reference", action="store_true",
+                        help="Save isotope-specific rates and inclusive CC reference spectra for physical CH normalization")
     parser.add_argument("--release-dir", type=Path, help="PRL Errata data release directory for bins and CSV layout")
     parser.add_argument("--max-entries", type=int, help="Diagnostic cap per file; default is the full tree")
     parser.add_argument("--bdt", choices=("off", "on"), default="off",
@@ -480,6 +521,8 @@ def validate_args(parser, args):
         parser.error("--max-entries must be positive")
     if args.mec_weight_components and (args.unweighted or args.fsi_qe_only):
         parser.error("--mec-weight-components requires active 2p2h and elastic FSI weights")
+    if args.spline_reference and (args.truth_sample != "numu-ch" or args.reco_cuts):
+        parser.error("--spline-reference currently requires truth-only numu-ch with no fiducial cut")
 
 
 def main():

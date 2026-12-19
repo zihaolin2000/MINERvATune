@@ -10,18 +10,24 @@ from typing import Optional
 from extract_event_rates import (
     CHANNELS, MEC_SUBCHANNELS, MEC_COMPONENT_COLUMNS, MEC_COMPONENT_WEIGHTS, load_prl_binning,
 )
+from genie_spline_normalization import scaled_rate, spline_normalization
 
 DEFAULT_TOTAL_XSEC = 5.731325e-38  # cm^2/nucleon
 CARBON12_TOTAL_XSEC = 5.41e-38  # cm^2/nucleon, GENIE v2 NUISANCE tgta == 12
 
 
-def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None) -> None:
+def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None, *,
+            use_spline: bool = False, spline_file: Optional[Path] = None) -> None:
     report = json.loads((rates_dir / "run_report.json").read_text())
     if report.get("reco_cuts"):
         raise ValueError("Reco-selected rates need an efficiency correction before cross-section conversion")
-    if total_xsec is None:
+    if use_spline and total_xsec is not None:
+        raise ValueError("Choose the spline normalization or an assumed total cross section")
+    if spline_file is not None and not use_spline:
+        raise ValueError("--spline-file requires --normalization genie-spline")
+    if total_xsec is None and not use_spline:
         total_xsec = CARBON12_TOTAL_XSEC if report.get("truth_sample") == "numu-c12" else DEFAULT_TOTAL_XSEC
-    if not isfinite(total_xsec) or total_xsec <= 0:
+    if total_xsec is not None and (not isfinite(total_xsec) or total_xsec <= 0):
         raise ValueError("The assumed cross section must be finite and positive")
     output = output.resolve()
     if not output.is_relative_to(Path(__file__).resolve().parent):
@@ -38,7 +44,19 @@ def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None) -
         raise ValueError("Invalid normalization population in rate report")
     if report.get("truth_sample") in ("numu-ch", "numu-c12", "numu-ch-tracker") and normalization_entries > report["entries"]:
         raise ValueError("Target normalization population exceeds the scanned entries")
-    scale = total_xsec / normalization_entries
+    if use_spline:
+        normalization = spline_normalization(report, spline_file)
+        normalize_rate = lambda row, field: scaled_rate(row, field, normalization)
+    else:
+        scale = total_xsec / normalization_entries
+        normalization = {
+            "method": "assumed inclusive cross section divided by normalization entry count and bin volume",
+            "entries": normalization_entries,
+            "population": report.get("normalization_population", "full Truth tree entries"),
+            "assumed_total_cm2_per_nucleon": total_xsec,
+            "cm2_per_nucleon_per_truth_entry": scale,
+        }
+        normalize_rate = lambda row, field: scale * float(row[field])
     grids = load_prl_binning(Path(report["prl_errata_release"]))
     tables, integrated = {}, {}
     available = CHANNELS if "channels" in report else ()
@@ -75,14 +93,14 @@ def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None) -
                 if not all(map(isfinite, (volume, raw, weighted))) or volume <= 0 or raw < 0:
                     raise ValueError(f"Invalid bin volume or rate for {name}: {bounds}")
                 weighted_rates.append(weighted)
-                integrated_bins.append(scale * weighted)
+                integrated_bins.append(normalize_rate(row, "sum_cv_weight"))
                 contributions = [float(row[channel]) for channel in available]
                 if available and (
                     not all(map(isfinite, contributions))
                     or not isclose(fsum(contributions), weighted, rel_tol=1e-12, abs_tol=1e-12)
                 ):
                     raise ValueError(f"Channel weights do not sum to the total for {name}: {bounds}")
-                components = ([scale * value / volume for value in contributions]
+                components = ([normalize_rate(row, channel) / volume for channel in available]
                               if available else ["nan", "nan"])
                 counts = [int(row[field]) for field in present_raw_fields]
                 if counts and (min(counts) < 0 or sum(counts) != raw):
@@ -95,7 +113,7 @@ def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None) -
                                            rel_tol=1e-12, abs_tol=1e-12)
                             or min(pair_counts) < 0 or sum(pair_counts) != int(row["raw_true_2p2h"])):
                         raise ValueError(f"Pair subchannels do not sum to true 2p2h for {name}: {bounds}")
-                    components.extend(scale * value / volume for value in pair_weights)
+                    components.extend(normalize_rate(row, channel) / volume for channel in mec_subchannels)
                     counts.extend(pair_counts)
                 if component_columns:
                     for prefix in MEC_COMPONENT_WEIGHTS:
@@ -104,9 +122,10 @@ def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None) -
                         if (not all(map(isfinite, (total, *parts)))
                                 or not isclose(fsum(parts), total, rel_tol=1e-12, abs_tol=1e-12)):
                             raise ValueError(f"{prefix} subchannels do not sum to true 2p2h for {name}: {bounds}")
-                    components.extend(scale * float(row[key]) / volume for key in component_columns)
-                table.append((*bounds, scale * weighted / volume, *components,
-                              scale * raw / volume, *(scale * count / volume for count in counts)))
+                    components.extend(normalize_rate(row, key) / volume for key in component_columns)
+                table.append((*bounds, normalize_rate(row, "sum_cv_weight") / volume, *components,
+                              normalize_rate(row, "raw_count") / volume,
+                              *(normalize_rate(row, field) / volume for field in (*present_raw_fields, *mec_raw_fields))))
         if [row[:6] for row in table] != list(published_rows):
             raise ValueError(f"Published bin boundaries or row order differ for {name}")
         if not isclose(fsum(weighted_rates), report["in_range_sum_cv_weight"][name], rel_tol=1e-12):
@@ -125,13 +144,7 @@ def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None) -
         generator="geniev2",
         reweighting_enabled=False,  # plot_prl's separate BDT overlay switch
         rate_source=str(rates_dir.resolve()),
-        normalization={
-            "method": "assumed inclusive cross section divided by normalization entry count and bin volume",
-            "entries": normalization_entries,
-            "population": report.get("normalization_population", "full Truth tree entries"),
-            "assumed_total_cm2_per_nucleon": total_xsec,
-            "cm2_per_nucleon_per_truth_entry": scale,
-        },
+        normalization=normalization,
         unavailable_components=[channel for channel in CHANNELS if channel not in available],
         integrated_cv_xsec_cm2_per_nucleon=integrated,
     )
@@ -148,8 +161,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--total-xsec", type=float,
                         help="Assumed flux-averaged inclusive cross section in cm^2/nucleon")
+    parser.add_argument("--normalization", choices=("assumed", "genie-spline"), default="assumed",
+                        help="Choose physical GENIE inclusive CC spline exposure or the legacy assumed normalization")
+    parser.add_argument("--spline-file", type=Path, help="Override the GENIE 2.12.6 reference spline ROOT file")
     args = parser.parse_args()
-    convert(args.rates_dir, args.output, args.total_xsec)
+    convert(args.rates_dir, args.output, args.total_xsec,
+            use_spline=args.normalization == "genie-spline", spline_file=args.spline_file)
 
 
 if __name__ == "__main__":

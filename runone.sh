@@ -19,6 +19,8 @@ weights=()
 comparison=false
 mec_comparison=false
 mec_pdf_suffix=
+normalization=assumed
+reference_args=()
 if [[ ${1:-} == --unweighted ]]; then
   tag="GENIEv2_CH_noFV_final_state"
   selection=final-state
@@ -35,7 +37,7 @@ elif [[ ${1:-} == --compare-mec-weights ]]; then
   selection=dan-either-muon
   weights=(--mec-weight-components)
   mec_comparison=true
-elif [[ ${1:-} == --compare-long ]]; then
+elif [[ ${1:-} == --compare-long || ${1:-} == --compare-long-spline ]]; then
   MCs=longMC.txt
   tag="GENIEv2_vs_v${tune//./}_CH_noFV_dan_either_muon_longMC"
   selection=dan-either-muon
@@ -43,6 +45,12 @@ elif [[ ${1:-} == --compare-long ]]; then
   comparison=true
   mec_comparison=true
   mec_pdf_suffix=_mec_weights
+  if [[ ${1:-} == --compare-long-spline ]]; then
+    nfiles=$(awk '{sub(/#.*/, ""); if ($0 ~ /[^[:space:]]/) n++} END {print n+0}' "$MCs")
+    tag="${tag}_spline_${nfiles}files"
+    normalization=genie-spline
+    reference_args=(--spline-reference)
+  fi
 fi
 rates_dir="rates_prl_errata_${tag}"
 xsec_dir="xsec_prl_errata_${tag}"
@@ -51,10 +59,11 @@ python -B "$repo_dir/extract_event_rates.py" \
   --playlist-file "$MCs" --config "$repo_dir/../minerva_3dxsec/grid_workflow/config.json" \
   --playlist minervame1A --release-dir "$release" \
   --tune "$tune" --truth-sample numu-ch --signal-definition "$selection" "${weights[@]}" \
+  "${reference_args[@]}" \
   --output "$rates_dir"
 
 python -B "$repo_dir/extract_prl_cross_sections.py" --rates-dir "$rates_dir" \
-  --output "$xsec_dir"
+  --normalization "$normalization" --output "$xsec_dir"
 if [[ $comparison == true ]]; then
   python -B "$repo_dir/plot_mad_tune_comparison.py" --tuned-dir "$xsec_dir" \
     --output "prl_${tag}.pdf"
