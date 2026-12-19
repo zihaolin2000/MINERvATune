@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.lines import Line2D
 
-from extract_event_rates import AXES, load_prl_binning
+from extract_event_rates import AXES, TUNE_VERSIONS, load_prl_binning
 
 
 CURVES = {
@@ -45,8 +45,9 @@ def read_prediction(path, boundaries, keys, columns):
 
 def plot(tuned_dir, output, nominal_dir=None):
     tuned = json.loads((tuned_dir / "run_report.json").read_text())
-    if tuned.get("tune_version") != "4.4.1":
-        raise ValueError("The tuned input must be v4.4.1")
+    if tuned.get("tune_version") not in TUNE_VERSIONS:
+        raise ValueError("Expected a supported MINERvA tune")
+    version = tuned["tune_version"]
     nominal = tuned if nominal_dir is None else json.loads((nominal_dir / "run_report.json").read_text())
     if nominal_dir is not None and nominal.get("weight") != "GENIE v2 unit event weights":
         raise ValueError("The separate nominal input must use unit event weights")
@@ -59,7 +60,7 @@ def plot(tuned_dir, output, nominal_dir=None):
             raise ValueError(f"Reports differ on {key}")
     same_selection = tuned["selection"] == nominal["selection"]
     selection = (f"Both: {tuned['signal_definition']} signal" if same_selection else
-                 f"Unweighted: {nominal['signal_definition']} signal | v4.4.1: {tuned['signal_definition']} signal")
+                 f"Unweighted: {nominal['signal_definition']} signal | v{version}: {tuned['signal_definition']} signal")
     coverage = f"{tuned['entries']:,} Truth entries"
     if not tuned["complete_sample"]:
         coverage += " (diagnostic)"
@@ -71,7 +72,7 @@ def plot(tuned_dir, output, nominal_dir=None):
                               boundaries, data.keys(), raw_columns.values())
         for_plot.append((name, data, adjusted, raw, raw_columns))
 
-    tuned_label = tuned.get("tuned_plot_label", "MnvTune v4.4.1")
+    tuned_label = tuned.get("tuned_plot_label", f"MnvTune v{version}")
     if tuned.get("elastic_fsi_interaction_types") == [1]:
         tuned_label += " (QE-only FSI)"
     legend = [Line2D([0], [0], color=color, label=label) for label, color in curves.values()]

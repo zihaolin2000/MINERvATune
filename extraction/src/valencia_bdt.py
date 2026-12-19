@@ -122,7 +122,7 @@ def main():
     if args.max_entries <= 0:
         parser.error("--max-entries must be positive")
     output = args.output.resolve()
-    if not output.is_relative_to(Path(__file__).resolve().parent):
+    if not output.is_relative_to(Path(__file__).resolve().parents[2]):
         parser.error("--output must be inside minerva_tune")
     if output.exists():
         parser.error(f"{output} already exists")

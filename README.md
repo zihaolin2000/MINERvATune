@@ -11,8 +11,23 @@ by zero-based `truth_entry`. Keep each input file's CSV separate.
 tune implementation, C++ adapters, plotters, run scripts, and documentation.
 The ignored `workdir/` directory holds local playlists, notebooks, reference
 papers, debug analyses, and all generated rates, cross sections, and PDFs.
-The Quinn adapter lives in `testV441Quinn/`, with its local inputs and results
-under `workdir/`.
+The Quinn comparison and its local source copies live under `workdir/`.
+
+```text
+minerva_tune/
+├── extraction/
+│   ├── config.json
+│   ├── include/       # C++ MAT bridges
+│   └── src/           # Python extractors, weights, conversion and plots
+├── batch/             # Grid preparation, worker, retrieval and pooling
+├── runone.sh          # Local execution
+├── setup.sh
+└── workdir/           # Ignored inputs, results, debug and grid runs
+```
+
+The grid workflow in `batch/` is a development draft. Grid submission
+validation is deferred until a ROOT-compatible GENIEstudy environment
+archive is available.
 
 After activating the GENIEstudy environment and sourcing the 2026 MAT setup,
 run `bash runone.sh --compare-long` from the repository root. The script
@@ -466,12 +481,12 @@ output directory with `--max-entries`. Then convert that directory with
 
 ```bash
 release=/exp/minerva/app/users/zihaolin/REWEIGHTworkdir/Valencia/PRL_PRD_data_release_Ziggy/PRL_Errata_release
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extract_event_rates.py \
-  --playlist-file workdir/shortMC.txt --config ../minerva_3dxsec/grid_workflow/config.json \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extraction/src/extract_event_rates.py \
+  --playlist-file workdir/shortMC.txt --config extraction/config.json \
   --playlist minervame1A --release-dir "$release" --tune 4.4.1 \
   --signal-definition dan-either-muon --truth-sample numu-ch --max-entries 1000 \
   --spline-reference --mec-weight-components --output workdir/rates_spline_diagnostic
-python -B extract_prl_cross_sections.py --rates-dir workdir/rates_spline_diagnostic \
+python -B extraction/src/extract_prl_cross_sections.py --rates-dir workdir/rates_spline_diagnostic \
   --normalization genie-spline --output workdir/xsec_spline_diagnostic
 ```
 
@@ -543,8 +558,8 @@ the approved local master tuple and run:
 
 ```bash
 release=/exp/minerva/app/users/zihaolin/REWEIGHTworkdir/Valencia/PRL_PRD_data_release_Ziggy/PRL_Errata_release
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extract_event_rates.py \
-  --input "$mc" --config ../minerva_3dxsec/grid_workflow/config.json \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extraction/src/extract_event_rates.py \
+  --input "$mc" --config extraction/config.json \
   --playlist minervame1A --release-dir "$release" --max-entries 1000 \
   --output workdir/rates_prl_errata_check
 ```
@@ -577,7 +592,7 @@ correction is still open.
 To convert an existing rate run and plot the result:
 
 ```bash
-python -B extract_prl_cross_sections.py --rates-dir workdir/rates_prl_errata_check \
+python -B extraction/src/extract_prl_cross_sections.py --rates-dir workdir/rates_prl_errata_check \
   --output workdir/xsec_prl_errata
 python -B ../minerva_3dxsec/comparison/plot_prl.py \
   --mc-dir workdir/xsec_prl_errata --output workdir/prl_tune_overlay.pdf
@@ -653,7 +668,7 @@ With GENIEstudy and the 2026 MAT setup loaded, set `flat` to a nominal
 GENIE v2 NUISANCE ROOT file and `release` to the PRL Errata release directory:
 
 ```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extract_nuisance_tune.py \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extraction/src/extract_nuisance_tune.py \
   --input "$flat" --config ../minerva_3dxsec/grid_workflow/config.json \
   --release-dir "$release" --max-entries 25000 \
   --output workdir/nuisance_geniev2_check
@@ -679,7 +694,7 @@ tuple path, then run:
 source /exp/minerva/app/users/zihaolin/activate_GENIEstudy.sh
 source /exp/minerva/app/users/zihaolin/MINERvA101_2026/ZihaoWD/setup.sh
 
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B valencia_bdt.py \
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -B extraction/src/valencia_bdt.py \
   --input "$mc" --playlist minervame1A --max-entries 1000 \
   --bdt-repo /exp/minerva/app/users/zihaolin/REWEIGHTworkdir/BDTReweight \
   --model-dir /exp/minerva/data/users/zihaolin/MC_outputs/bdtreweighters_json \

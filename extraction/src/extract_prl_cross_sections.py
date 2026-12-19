@@ -30,7 +30,7 @@ def convert(rates_dir: Path, output: Path, total_xsec: Optional[float] = None, *
     if total_xsec is not None and (not isfinite(total_xsec) or total_xsec <= 0):
         raise ValueError("The assumed cross section must be finite and positive")
     output = output.resolve()
-    if not output.is_relative_to(Path(__file__).resolve().parent):
+    if not output.is_relative_to(Path(__file__).resolve().parents[2]):
         raise ValueError("Output must be inside minerva_tune")
     if output.exists():
         raise FileExistsError(output)

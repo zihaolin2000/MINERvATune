@@ -15,7 +15,7 @@ import uproot
 from extract_event_rates import load_prl_binning, signal_selection
 from mnv_tune_components import LowRecoil2p2h, z_expansion_weight
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HERE.parent / "minerva_3dxsec/grid_workflow"))
 try:
     from extract import check_scales, histograms, required, variables

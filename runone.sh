@@ -55,21 +55,21 @@ fi
 rates_dir="rates_prl_errata_${tag}"
 xsec_dir="xsec_prl_errata_${tag}"
 
-python -B "$repo_dir/extract_event_rates.py" \
-  --playlist-file "$MCs" --config "$repo_dir/../minerva_3dxsec/grid_workflow/config.json" \
+python -B "$repo_dir/extraction/src/extract_event_rates.py" \
+  --playlist-file "$MCs" --config "$repo_dir/extraction/config.json" \
   --playlist minervame1A --release-dir "$release" \
   --tune "$tune" --truth-sample numu-ch --signal-definition "$selection" "${weights[@]}" \
   "${reference_args[@]}" \
   --output "$rates_dir"
 
-python -B "$repo_dir/extract_prl_cross_sections.py" --rates-dir "$rates_dir" \
+python -B "$repo_dir/extraction/src/extract_prl_cross_sections.py" --rates-dir "$rates_dir" \
   --normalization "$normalization" --output "$xsec_dir"
 if [[ $comparison == true ]]; then
-  python -B "$repo_dir/plot_mad_tune_comparison.py" --tuned-dir "$xsec_dir" \
+  python -B "$repo_dir/extraction/src/plot_mad_tune_comparison.py" --tuned-dir "$xsec_dir" \
     --output "prl_${tag}.pdf"
 fi
 if [[ $mec_comparison == true ]]; then
-  python -B "$repo_dir/plot_mec_weight_comparison.py" --xsec-dir "$xsec_dir" \
+  python -B "$repo_dir/extraction/src/plot_mec_weight_comparison.py" --xsec-dir "$xsec_dir" \
     --output "prl_${tag}${mec_pdf_suffix}.pdf"
 fi
 if [[ $comparison == false && $mec_comparison == false ]]; then

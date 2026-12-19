@@ -6,7 +6,6 @@ import json
 from functools import partial
 from math import cos, hypot, isfinite, radians, sin, sqrt
 from pathlib import Path
-import sys
 
 import numpy as np
 
@@ -45,12 +44,7 @@ def numu_ch_target(universe, *, require_tracker=False, carbon_only=False):
 
 def load_prl_binning(directory):
     """Reuse the released-grid reader from the 3D cross-section project."""
-    comparison = Path(__file__).resolve().parent.parent / "minerva_3dxsec/comparison"
-    sys.path.insert(0, str(comparison))
-    try:
-        from prl_bins import OBSERVABLES, release_bins
-    finally:
-        sys.path.pop(0)
+    from prl_bins import OBSERVABLES, release_bins
     return {name: release_bins(directory, key) for key, name in OBSERVABLES.items()}
 
 
@@ -226,7 +220,7 @@ def extract(args, *, open_sample=None, weight_metadata=None):
                     or not np.isfinite(boundaries).all() or not (np.diff(boundaries) > 0).all()):
                 raise ValueError(f"Invalid bin edges for {name}/{axis}")
     output = args.output.resolve()
-    if not output.is_relative_to(Path(__file__).resolve().parent):
+    if not output.is_relative_to(Path(__file__).resolve().parents[2]):
         raise ValueError("The output directory must be inside minerva_tune")
     if output.exists():
         raise FileExistsError(output)
@@ -279,7 +273,7 @@ def extract(args, *, open_sample=None, weight_metadata=None):
         tune = open_sample(path)
         if (paper_signal or args.reco_cuts) and paper_cuts is None:
             import ROOT
-            header = Path(__file__).with_name("mnv_bdt_paper_cuts.h").resolve()
+            header = Path(__file__).resolve().parents[1] / "include/mnv_bdt_paper_cuts.h"
             if not hasattr(ROOT, "BdtPaperCuts") and not ROOT.gInterpreter.Declare(f'#include "{header}"'):
                 raise RuntimeError("Could not load the BDT paper cut definitions")
             paper_cuts = ROOT.BdtPaperCuts()

@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.lines import Line2D
 
-from extract_event_rates import AXES, MEC_COMPONENT_WEIGHTS, load_prl_binning
+from extract_event_rates import AXES, MEC_COMPONENT_WEIGHTS, TUNE_VERSIONS, load_prl_binning
 from plot_mad_tune_comparison import read_prediction
 
 
@@ -29,8 +29,9 @@ WEIGHTS = {
 
 def plot(directory, output, channels):
     report = json.loads((directory / "run_report.json").read_text())
-    if report.get("tune_version") != "4.4.1" or report.get("mec_weight_components") != MEC_COMPONENT_WEIGHTS:
-        raise ValueError("Expected a v4.4.1 export with standalone 2p2h weights")
+    if report.get("tune_version") not in TUNE_VERSIONS or report.get("mec_weight_components") != MEC_COMPONENT_WEIGHTS:
+        raise ValueError("Expected a supported tune export with standalone 2p2h weights")
+    weights = {**WEIGHTS, "": (f"Full v{report['tune_version']}", *WEIGHTS[""][1:])}
     axes_labels = {
         "emu": "Muon energy (GeV)", "pz": "Muon p∥ (GeV/c)",
         "q0qe": "q₀ QE (GeV)", "pt": "Muon pT (GeV/c)",
@@ -49,7 +50,7 @@ def plot(directory, output, channels):
     if not report["complete_sample"]:
         coverage += " (diagnostic)"
     legend = [Line2D([0], [0], label=label, color=color, linestyle=style)
-              for label, color, style in WEIGHTS.values()]
+              for label, color, style in weights.values()]
 
     with output.open("xb") as stream, PdfPages(stream) as pdf:
         for channel, column in channel_columns.items():

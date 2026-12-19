@@ -73,7 +73,7 @@ class MinervaTune:
             for library in ("libMAT", "libMAT-MINERvA"):
                 if ROOT.gSystem.Load(str(code / "opt/lib" / library)) < 0:
                     raise RuntimeError(f"Could not load {library}")
-            header = Path(__file__).with_name("mnv_tune_mat.h")
+            header = Path(__file__).resolve().parents[1] / "include/mnv_tune_mat.h"
             if not ROOT.gInterpreter.Declare(f'#include "{header.resolve()}"'):
                 raise RuntimeError("Could not load the MAT event bridge")
         self._histogram_file = ROOT.TFile.Open(
